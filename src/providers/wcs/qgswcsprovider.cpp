@@ -535,7 +535,14 @@ void QgsWcsProvider::setCoverageCrs( QString const &crs )
 void QgsWcsProvider::setQueryItem( QUrl &url, const QString &item, const QString &value ) const
 {
   QUrlQuery query( url );
-  query.removeQueryItem( item );
+  const QList<QPair<QString, QString>> items = query.queryItems();
+  for ( const QPair<QString, QString> &pair : items )
+  {
+    if ( pair.first.compare( item, Qt::CaseInsensitive ) == 0 )
+    {
+      query.removeQueryItem( pair.first );
+    }
+  }
   query.addQueryItem( item, value );
   url.setQuery( query );
 }
@@ -779,8 +786,13 @@ void QgsWcsProvider::getCache( int bandNo, QgsRectangle const &viewExtent, int p
     // does not work with Mapserver 6.0.3
     // Mapserver 6.0.3 does not work with origin on yMinimum (lower left)
     // Geoserver works OK with yMinimum (lower left)
-    const QString gridOrigin = QString( changeXY ? "%2,%1" : "%1,%2" )
-                                 .arg( qgsDoubleToString( extent.xMinimum() ), qgsDoubleToString( extent.yMaximum() ) );
+
+    // Extent coordinates already swapped to match GRIDBASECRS, see the
+    // "if ( changeXY )" block above.
+    // So we do not need to swap order of coordinates here, it is enough to
+    // pick correct corner (gridOrigin) depending on the axis order.
+    const QString gridOrigin = changeXY ? QString( "%1,%2" ).arg( qgsDoubleToString( extent.xMaximum() ), qgsDoubleToString( extent.yMinimum() ) )
+                                        : QString( "%1,%2" ).arg( qgsDoubleToString( extent.xMinimum() ), qgsDoubleToString( extent.yMaximum() ) );
     setQueryItem( url, QStringLiteral( "GRIDORIGIN" ), gridOrigin );
 
     // GridOffsets WCS 1.1:
@@ -1650,8 +1662,6 @@ QgsWcsProvider *QgsWcsProviderMetadata::createProvider( const QString &uri, cons
 
 // ----------
 
-int QgsWcsDownloadHandler::sErrors = 0;
-
 QgsWcsDownloadHandler::QgsWcsDownloadHandler( const QUrl &url, QgsAuthorizationSettings &auth, QNetworkRequest::CacheLoadControl cacheLoadControl, QByteArray &cachedData, const QString &wcsVersion, QgsError &cachedError, QgsRasterBlockFeedback *feedback )
   : mAuth( auth )
   , mEventLoop( new QEventLoop )
@@ -1904,12 +1914,12 @@ void QgsWcsDownloadHandler::cacheReplyFinished()
         return;
       }
 
-      sErrors++;
-      if ( sErrors < 100 )
+      mErrors++;
+      if ( mErrors < 100 )
       {
         QgsMessageLog::logMessage( tr( "Map request failed [error: %1 url: %2]" ).arg( mCacheReply->errorString(), mCacheReply->url().toString() ), tr( "WCS" ) );
       }
-      else if ( sErrors == 100 )
+      else if ( mErrors == 100 )
       {
         QgsMessageLog::logMessage( tr( "Not logging more than 100 request errors." ), tr( "WCS" ) );
       }

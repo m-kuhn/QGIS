@@ -190,8 +190,14 @@ void QgsManageConnectionsDialog::doExportImport()
 
     if ( !doc.setContent( &file, true, &errorStr, &errorLine, &errorColumn ) )
     {
-      QMessageBox::warning( this, tr( "Loading Connections" ), tr( "Parse error at line %1, column %2:\n%3" ).arg( errorLine ).arg( errorColumn ).arg( errorStr ) );
-      return;
+      // try without namespace processing, as file might miss namespace declarations
+      // see https://github.com/qgis/QGIS/issues/65477
+      file.seek( 0 );
+      if ( !doc.setContent( &file, false, &errorStr, &errorLine, &errorColumn ) )
+      {
+        QMessageBox::warning( this, tr( "Loading Connections" ), tr( "Parse error at line %1, column %2:\n%3" ).arg( errorLine ).arg( errorColumn ).arg( errorStr ) );
+        return;
+      }
     }
 
     switch ( mConnectionType )
@@ -331,8 +337,14 @@ bool QgsManageConnectionsDialog::populateConnections()
 
     if ( !doc.setContent( &file, true, &errorStr, &errorLine, &errorColumn ) )
     {
-      QMessageBox::warning( this, tr( "Loading Connections" ), tr( "Parse error at line %1, column %2:\n%3" ).arg( errorLine ).arg( errorColumn ).arg( errorStr ) );
-      return false;
+      // try without namespace processing, as file might miss namespace declarations
+      // see https://github.com/qgis/QGIS/issues/65477
+      file.seek( 0 );
+      if ( !doc.setContent( &file, false, &errorStr, &errorLine, &errorColumn ) )
+      {
+        QMessageBox::warning( this, tr( "Loading Connections" ), tr( "Parse error at line %1, column %2:\n%3" ).arg( errorLine ).arg( errorColumn ).arg( errorStr ) );
+        return false;
+      }
     }
 
     const QDomElement root = doc.documentElement();
@@ -858,7 +870,7 @@ QDomDocument QgsManageConnectionsDialog::saveSensorThingsConnections( const QStr
     el.setAttribute( QStringLiteral( "username" ), QgsSensorThingsProviderConnection::settingsUsername->value( connections[i] ) );
     el.setAttribute( QStringLiteral( "password" ), QgsSensorThingsProviderConnection::settingsPassword->value( connections[i] ) );
 
-    QgsHttpHeaders httpHeader( QgsTiledSceneProviderConnection::settingsHeaders->value( connections[i] ) );
+    QgsHttpHeaders httpHeader( QgsSensorThingsProviderConnection::settingsHeaders->value( connections[i] ) );
     httpHeader.updateDomElement( el, namespaceDeclarations );
 
     root.appendChild( el );

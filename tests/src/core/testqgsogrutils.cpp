@@ -86,6 +86,10 @@ class TestQgsOgrUtils : public QObject
     void testConvertToGdalRelationship();
 #endif
 
+    void testListStylesSortingByDate();
+    void testListStylesNoDuplicates();
+    void testLoadStoredStyleCleanupsFilter();
+
   private:
     QString mTestDataDir;
     QString mTestFile;
@@ -1063,7 +1067,7 @@ void TestQgsOgrUtils::testOgrUtilsStoredStyle()
     QgsVectorLayer vl = QgsVectorLayer( testFile, QStringLiteral( "test" ), QStringLiteral( "ogr" ) );
     QVERIFY( vl.isValid() );
 
-    QgsSingleSymbolRenderer *renderer { static_cast<QgsSingleSymbolRenderer *>( vl.renderer() ) };
+    QgsSingleSymbolRenderer *renderer { dynamic_cast<QgsSingleSymbolRenderer *>( vl.renderer() ) };
     QVERIFY( renderer );
     QgsSymbol *symbol = renderer->symbol()->clone();
 
@@ -1449,6 +1453,154 @@ void TestQgsOgrUtils::testConvertToGdalRelationship()
 }
 #endif
 
+void TestQgsOgrUtils::testListStylesSortingByDate()
+{
+  QTemporaryDir tempDir;
+  QVERIFY( tempDir.isValid() );
+  QString testFile = tempDir.path() + "/test.gpkg";
+  QString error;
+
+  QVERIFY( QgsOgrProviderUtils::createEmptyDataSource( testFile, QStringLiteral( "GPKG" ), QStringLiteral( "UTF-8" ), Qgis::WkbType::Point, QList<QPair<QString, QString>>(), QgsCoordinateReferenceSystem::fromEpsgId( 4326 ), error ) );
+
+  gdal::dataset_unique_ptr hDS( GDALOpenEx( testFile.toUtf8().constData(), GDAL_OF_VECTOR | GDAL_OF_UPDATE, nullptr, nullptr, nullptr ) );
+
+  QVERIFY( QgsOgrUtils::saveStyle( hDS.get(), QStringLiteral( "test" ), QStringLiteral( "geom" ), QString(), QString(), QStringLiteral( "Newer" ), QStringLiteral( "Newer" ), QString(), false, error ) );
+  QVERIFY( QgsOgrUtils::saveStyle( hDS.get(), QStringLiteral( "test" ), QStringLiteral( "geom" ), QString(), QString(), QStringLiteral( "Older" ), QStringLiteral( "Older" ), QString(), false, error ) );
+
+  auto updateStyleTime = [&hDS]( const int id, const QString &dateTime ) {
+    QString sql = QStringLiteral( "UPDATE layer_styles SET update_time = '%1' WHERE id = %2" ).arg( dateTime ).arg( id );
+    OGRLayerH hRes = GDALDatasetExecuteSQL( hDS.get(), sql.toUtf8().constData(), nullptr, nullptr );
+    if ( hRes )
+      GDALDatasetReleaseResultSet( hDS.get(), hRes );
+  };
+
+  // Newer style
+  updateStyleTime( 1, QStringLiteral( "2023-12-31T23:59:59Z" ) );
+  // Older style. Calculated timestamp representation without timezone makes
+  // this earlier than previous, while in fact this should be older as
+  // 2024-01-01 00:00:00 +02:00 == 2023-12-31 22:00:00 UTC
+  updateStyleTime( 2, QStringLiteral( "2024-01-01T00:00:00+02:00" ) );
+
+  QStringList ids, names, descriptions;
+  const int relatedCount = QgsOgrUtils::listStyles( hDS.get(), QStringLiteral( "target" ), QStringLiteral( "geom" ), ids, names, descriptions, error );
+  QCOMPARE( relatedCount, 0 );
+  QCOMPARE( names.size(), 2 );
+  QCOMPARE( names.at( 0 ), QStringLiteral( "Newer" ) );
+  QCOMPARE( names.at( 1 ), QStringLiteral( "Older" ) );
+}
+
+void TestQgsOgrUtils::testListStylesNoDuplicates()
+{
+  QTemporaryDir tempDir;
+  QVERIFY( tempDir.isValid() );
+  QString tempDirPath = tempDir.path();
+  QString testFile = tempDirPath + "/test.gpkg";
+  QString error;
+  QVERIFY( QgsOgrProviderUtils::createEmptyDataSource( testFile, QStringLiteral( "GPKG" ), QStringLiteral( "UTF-8" ), Qgis::WkbType::Point, QList<QPair<QString, QString>>(), QgsCoordinateReferenceSystem::fromEpsgId( 4326 ), error ) );
+
+  gdal::dataset_unique_ptr hDS( GDALOpenEx( testFile.toUtf8().constData(), GDAL_OF_VECTOR | GDAL_OF_UPDATE, nullptr, nullptr, nullptr ) );
+
+  QVERIFY( QgsOgrUtils::saveStyle( hDS.get(), QStringLiteral( "test" ), QStringLiteral( "geom" ), QString(), QString(), QStringLiteral( "Style A" ), QStringLiteral( "Style A" ), QString(), false, error ) );
+  QVERIFY( QgsOgrUtils::saveStyle( hDS.get(), QStringLiteral( "test" ), QStringLiteral( "geom" ), QString(), QString(), QStringLiteral( "Style B" ), QStringLiteral( "Style B" ), QString(), false, error ) );
+
+  // update timestamps
+  auto updateStyle = [&hDS]( const int id, const QString dateTime ) {
+    QString sql = QStringLiteral( "UPDATE layer_styles SET update_time = '%1' WHERE id = %2" ).arg( dateTime ).arg( id );
+
+    OGRLayerH hRes = GDALDatasetExecuteSQL( hDS.get(), sql.toUtf8().constData(), nullptr, nullptr );
+    if ( hRes )
+    {
+      GDALDatasetReleaseResultSet( hDS.get(), hRes );
+    }
+  };
+
+  // set identical timestamps
+  updateStyle( 1, QStringLiteral( "2024-06-01T10:00:00Z" ) );
+  updateStyle( 2, QStringLiteral( "2024-06-01T10:00:00Z" ) );
+
+  QStringList ids, names, descriptions;
+  const int relatedCount = QgsOgrUtils::listStyles( hDS.get(), QStringLiteral( "target" ), QStringLiteral( "geom" ), ids, names, descriptions, error );
+  QCOMPARE( relatedCount, 0 );
+  QCOMPARE( ids.size(), 2 );
+  QCOMPARE( names.size(), 2 );
+  QCOMPARE( descriptions.size(), 2 );
+}
+
+/**
+ * Test for issue GH #58467
+ */
+void TestQgsOgrUtils::testLoadStoredStyleCleanupsFilter()
+{
+  QTemporaryDir tempDir;
+  QVERIFY( tempDir.isValid() );
+  QString tempDirPath = tempDir.path();
+  QString testFile = tempDirPath + "/test.gpkg";
+
+  // create GeoPackage with two layers
+  OGRSFDriverH hDriver = OGRGetDriverByName( "GPKG" );
+  QVERIFY( hDriver );
+  gdal::ogr_datasource_unique_ptr hCreateDS( OGR_Dr_CreateDataSource( hDriver, testFile.toUtf8().constData(), nullptr ) );
+  QVERIFY( hCreateDS );
+  OGRSpatialReferenceH hSRS = OSRNewSpatialReference( nullptr );
+  OSRImportFromEPSG( hSRS, 4326 );
+  OGRLayerH hLayerA = OGR_DS_CreateLayer( hCreateDS.get(), "layer_a", hSRS, wkbPoint, nullptr );
+  OGRLayerH hLayerB = OGR_DS_CreateLayer( hCreateDS.get(), "layer_b", hSRS, wkbPoint, nullptr );
+  QVERIFY( hLayerA );
+  QVERIFY( hLayerB );
+  OSRRelease( hSRS );
+  hCreateDS.reset();
+
+  // save layer styles
+  QString error;
+  QString geomColumnA;
+  QString geomColumnB;
+  {
+    QgsVectorLayer layerA( QStringLiteral( "%1|layername=layer_a" ).arg( testFile ), QStringLiteral( "layer_a" ), QStringLiteral( "ogr" ) );
+    QVERIFY( layerA.isValid() );
+
+    geomColumnA = layerA.dataProvider()->geometryColumnName();
+    QgsSingleSymbolRenderer *rendererA { dynamic_cast<QgsSingleSymbolRenderer *>( layerA.renderer() ) };
+    QVERIFY( rendererA );
+
+    QgsSymbol *symbolA = rendererA->symbol()->clone();
+    symbolA->setColor( QColor( 255, 0, 0 ) );
+    rendererA->setSymbol( symbolA );
+    layerA.saveStyleToDatabaseV2( "styleA1", "styleA1", false, QString(), error );
+
+    symbolA = rendererA->symbol()->clone();
+    symbolA->setColor( QColor( 0, 255, 0 ) );
+    rendererA->setSymbol( symbolA );
+    layerA.saveStyleToDatabaseV2( "styleA2", "styleA2", true, QString(), error );
+
+    QgsVectorLayer layerB( QStringLiteral( "%1|layername=layer_b" ).arg( testFile ), QStringLiteral( "layer_b" ),  QStringLiteral( "ogr" ) );
+    QVERIFY( layerB.isValid() );
+
+    geomColumnB = layerB.dataProvider()->geometryColumnName();
+    QgsSingleSymbolRenderer *rendererB { dynamic_cast<QgsSingleSymbolRenderer *>( layerB.renderer() ) };
+    QVERIFY( rendererB );
+
+    QgsSymbol *symbolB = rendererB->symbol()->clone();
+    symbolB->setColor( QColor( 0, 0, 255 ) );
+    rendererB->setSymbol( symbolB );
+    layerB.saveStyleToDatabaseV2( "styleB1", "styleB1", false, QString(), error );
+  }
+
+  gdal::ogr_datasource_unique_ptr hDS( OGROpen( testFile.toUtf8().constData(), false, nullptr ) );
+
+  QString styleName;
+  QgsOgrUtils::loadStoredStyle( hDS.get(), QStringLiteral( "layer_a" ), geomColumnA, styleName, error );
+  QCOMPARE( styleName, QStringLiteral( "styleA2" ) );
+
+  QStringList ids;
+  QStringList names;
+  QStringList descriptions;
+  const int count = QgsOgrUtils::listStyles( hDS.get(), QStringLiteral( "layer_b" ), geomColumnB, ids, names, descriptions, error );
+  QCOMPARE( count, 1 );
+  QCOMPARE( ids.size(), 3 );
+  QCOMPARE( names.size(), 3 );
+  QCOMPARE( descriptions.size(), 3 );
+  QCOMPARE( names.at( 0 ), QStringLiteral( "styleB1" ) );
+}
 
 QGSTEST_MAIN( TestQgsOgrUtils )
 #include "testqgsogrutils.moc"

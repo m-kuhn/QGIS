@@ -774,13 +774,14 @@ static QVariant fcnAggregate( const QVariantList &values, const QgsExpressionCon
       const QString contextHash = context->uniqueHash( ok, allVars );
       if ( ok )
       {
-        cacheKey = QStringLiteral( "aggfcn:%1:%2:%3:%4:%5:%6" ).arg( vl->id(), QString::number( static_cast< int >( aggregate ) ), subExpression, parameters.filter,
-                   orderBy, contextHash );
+        cacheKey = QStringLiteral( "aggfcn:%1:%2:%3:%4:%5:%6:%7" ).arg( vl->id(), QString::number( static_cast< int >( aggregate ) ), subExpression, parameters.filter,
+                   parameters.delimiter, orderBy, contextHash );
       }
     }
     else
     {
-      cacheKey = QStringLiteral( "aggfcn:%1:%2:%3:%4:%5" ).arg( vl->id(), QString::number( static_cast< int >( aggregate ) ), subExpression, parameters.filter, orderBy );
+      cacheKey = QStringLiteral( "aggfcn:%1:%2:%3:%4:%5:%6" ).arg( vl->id(), QString::number( static_cast< int >( aggregate ) ), subExpression, parameters.filter,
+                 parameters.delimiter, orderBy );
     }
 
     if ( !cacheKey.isEmpty() && context->hasCachedValue( cacheKey ) )
@@ -914,10 +915,11 @@ static QVariant fcnAggregateRelation( const QVariantList &values, const QgsExpre
 
   parameters.filter = relation.getRelatedFeaturesFilter( f );
 
-  const QString cacheKey = QStringLiteral( "relagg:%1%:%2:%3:%4:%5:%6" ).arg( relationId, vl->id(),
+  const QString cacheKey = QStringLiteral( "relagg:%1%:%2:%3:%4:%5:%6:%7" ).arg( relationId, vl->id(),
                            QString::number( static_cast< int >( aggregate ) ),
                            subExpression,
                            parameters.filter,
+                           parameters.delimiter,
                            orderBy );
   if ( context->hasCachedValue( cacheKey ) )
     return context->cachedValue( cacheKey );
@@ -1045,13 +1047,14 @@ static QVariant fcnAggregateGeneric( Qgis::Aggregate aggregate, const QVariantLi
     const QString contextHash = context->uniqueHash( ok, refVars );
     if ( ok )
     {
-      cacheKey = QStringLiteral( "agg:%1:%2:%3:%4:%5:%6" ).arg( vl->id(), QString::number( static_cast< int >( aggregate ) ), subExpression, parameters.filter,
-                 orderBy, contextHash );
+      cacheKey = QStringLiteral( "agg:%1:%2:%3:%4:%5:%6:%7" ).arg( vl->id(), QString::number( static_cast< int >( aggregate ) ), subExpression, parameters.filter,
+                 parameters.delimiter, orderBy, contextHash );
     }
   }
   else
   {
-    cacheKey = QStringLiteral( "agg:%1:%2:%3:%4:%5" ).arg( vl->id(), QString::number( static_cast< int >( aggregate ) ), subExpression, parameters.filter, orderBy );
+    cacheKey = QStringLiteral( "agg:%1:%2:%3:%4:%5:%6" ).arg( vl->id(), QString::number( static_cast< int >( aggregate ) ), subExpression, parameters.filter,
+               parameters.delimiter, orderBy );
   }
 
   if ( context->hasCachedValue( cacheKey ) )
@@ -7920,10 +7923,11 @@ static QVariant executeGeomOverlay( const QVariantList &values, const QgsExpress
   // Cache (a local spatial index) is always enabled for nearest function (as we need QgsSpatialIndex::nearestNeighbor)
   // Otherwise, it can be toggled by the user
   QgsSpatialIndex spatialIndex;
-  QgsVectorLayer *cachedTarget;
   QList<QgsFeature> features;
   if ( isNearestFunc || ( layerCanBeCached && cacheEnabled ) )
   {
+    std::shared_ptr<QgsVectorLayer> cachedTarget;
+
     // If the cache (local spatial index) is enabled, we materialize the whole
     // layer, then do the request on that layer instead.
     const QString cacheLayer { QStringLiteral( "ovrlaylyr:%1" ).arg( cacheBase ) };
@@ -7931,13 +7935,15 @@ static QVariant executeGeomOverlay( const QVariantList &values, const QgsExpress
 
     if ( !context->hasCachedValue( cacheLayer ) ) // should check for same crs. if not the same we could think to reproject target layer before charging cache
     {
-      cachedTarget = targetLayer->materialize( request );
+      cachedTarget.reset( targetLayer->materialize( request ) );
       if ( layerCanBeCached )
+      {
         context->setCachedValue( cacheLayer, QVariant::fromValue( cachedTarget ) );
+      }
     }
     else
     {
-      cachedTarget = context->cachedValue( cacheLayer ).value<QgsVectorLayer *>();
+      cachedTarget = context->cachedValue( cacheLayer ).value<std::shared_ptr<QgsVectorLayer>>();
     }
 
     if ( !context->hasCachedValue( cacheIndex ) )

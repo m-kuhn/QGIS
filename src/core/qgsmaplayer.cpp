@@ -92,7 +92,7 @@ QgsMapLayer::QgsMapLayer( Qgis::LayerType type,
   , mServerProperties( std::make_unique<QgsMapLayerServerProperties>( this ) )
   , mUndoStack( new QUndoStack( this ) )
   , mUndoStackStyles( new QUndoStack( this ) )
-  , mStyleManager( std::make_unique<QgsMapLayerStyleManager>( this ) )
+  , mStyleManager( new QgsMapLayerStyleManager( this ) )
   , mRefreshTimer( new QTimer( this ) )
 {
   mID = generateId( lyrname );
@@ -2788,11 +2788,18 @@ bool QgsMapLayer::isTemporary() const
   if ( path.isEmpty() )
     return false;
 
+  const QFileInfo fileInfo( path );
+  const QString cleanedPath = QDir::cleanPath( fileInfo.canonicalFilePath() );
+
   // check if layer path is inside one of the standard temporary file locations for this platform
   const QStringList tempPaths = QStandardPaths::standardLocations( QStandardPaths::TempLocation );
-  for ( const QString &tempPath : tempPaths )
+  for ( const QString &tempPath : std::as_const( tempPaths ) )
   {
-    if ( path.startsWith( tempPath ) )
+#if defined( Q_OS_WIN )
+    if ( cleanedPath.startsWith( tempPath, Qt::CaseSensitivity::CaseInsensitive ) )
+#else
+    if ( cleanedPath.startsWith( tempPath, Qt::CaseSensitivity::CaseSensitive ) )
+#endif
       return true;
   }
 
@@ -2814,16 +2821,16 @@ void QgsMapLayer::setLegend( QgsMapLayerLegend *legend )
 {
   QGIS_PROTECT_QOBJECT_THREAD_ACCESS
 
-  if ( legend == mLegend.get() )
+  if ( legend == mLegend )
     return;
 
-  mLegend.reset( legend );
-
+  delete mLegend;
+  mLegend = legend;
 
   if ( mLegend )
   {
     mLegend->setParent( this );
-    connect( mLegend.get(), &QgsMapLayerLegend::itemsChanged, this, &QgsMapLayer::legendChanged, Qt::UniqueConnection );
+    connect( mLegend, &QgsMapLayerLegend::itemsChanged, this, &QgsMapLayer::legendChanged, Qt::UniqueConnection );
   }
 
   emit legendChanged();
@@ -2833,14 +2840,14 @@ QgsMapLayerLegend *QgsMapLayer::legend() const
 {
   QGIS_PROTECT_QOBJECT_THREAD_ACCESS
 
-  return mLegend.get();
+  return mLegend;
 }
 
 QgsMapLayerStyleManager *QgsMapLayer::styleManager() const
 {
   QGIS_PROTECT_QOBJECT_THREAD_ACCESS
 
-  return mStyleManager.get();
+  return mStyleManager;
 }
 
 void QgsMapLayer::setRenderer3D( QgsAbstract3DRenderer *renderer )
