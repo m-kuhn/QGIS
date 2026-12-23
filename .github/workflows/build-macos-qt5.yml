@@ -96,19 +96,6 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      - name: 🛍️ Setup ccache
-        uses: hendrikmuhs/ccache-action@v1.2
-        with:
-          max-size: 500M
-          key: build-ccache-${{ matrix.triplet }}-qt5-${{ github.event.pull_request.base.ref || github.ref_name }}
-          save: ${{ github.event_name == 'push' }}
-
-      - name: 🛍️ Tune ccache configuration
-        shell: bash
-        run: |
-          # To make ccache work properly with precompiled headers
-          ccache --set-config sloppiness=pch_defines,time_macros,include_file_mtime,include_file_ctime
-
       - name: 🌱 Install dependencies and generate project files
         env:
           X_VCPKG_ASSET_SOURCES: x-azurl,https://assetcache.open-vcpkg.org/assetcache,,read
