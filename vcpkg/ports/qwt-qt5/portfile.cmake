@@ -1,15 +1,12 @@
-vcpkg_from_git(
+vcpkg_from_github(
   OUT_SOURCE_PATH
   SOURCE_PATH
-  URL
-  "https://git.code.sf.net/p/qwt/git"
-  REF
-  "907846e0e981b216349156ee83b13208faae2934"
-  FETCH_REF
-  qwt-6.2
+  REPO uwerat/qwt
+  REF "907846e0e981b216349156ee83b13208faae2934"
+  FETCH_REF 6.2.0
   PATCHES
-  config.patch
-  fix_dll_install.patch
+    config.patch
+    fix_dll_install.patch
 )
 
 string(COMPARE EQUAL "${VCPKG_LIBRARY_LINKAGE}" "dynamic" IS_DYNAMIC)
