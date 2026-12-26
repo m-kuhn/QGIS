@@ -4,7 +4,7 @@ vcpkg_from_github(
   REPO uwerat/qwt
   REF "907846e0e981b216349156ee83b13208faae2934"
   FETCH_REF 6.2.0
-  SHA512 de06173aaea32aac19a24510b5dbb4bb79681217eb1e4256de36db9f7158ad485fa450ffba5e13c12a0425866923b54f9b4d6164d0eaf659fdf40e458f5ee017
+  SHA512 006173aaea32aac19a24510b5dbb4bb79681217eb1e4256de36db9f7158ad485fa450ffba5e13c12a0425866923b54f9b4d6164d0eaf659fdf40e458f5ee017
   PATCHES
     config.patch
     fix_dll_install.patch
